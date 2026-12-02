@@ -70,7 +70,6 @@ export default function App() {
 
   // Admin token kept strictly in React memory (never localStorage/sessionStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [adminConfigured, setAdminConfigured] = useState<boolean>(true);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
 
   const [formModalOpen, setFormModalOpen] = useState(false);
@@ -291,16 +290,7 @@ export default function App() {
     };
   }, [selectedLeakId, leaks]);
 
-  const handleOpenAdminModal = async () => {
-    try {
-      const res = await fetch('/api/admin/status', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as { configured?: boolean };
-        setAdminConfigured(Boolean(data.configured));
-      }
-    } catch {
-      // default to true
-    }
+  const handleOpenAdminModal = () => {
     setLoginModalOpen(true);
   };
 
@@ -534,7 +524,6 @@ export default function App() {
 
       <AdminLoginModal
         open={loginModalOpen}
-        configured={adminConfigured}
         lang={lang}
         onClose={() => setLoginModalOpen(false)}
         onSuccess={(token) => setAdminToken(token)}
