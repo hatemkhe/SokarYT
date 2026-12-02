@@ -5,7 +5,6 @@ import type { Language } from '../types.ts';
 
 interface AdminLoginModalProps {
   open: boolean;
-  configured: boolean;
   lang: Language;
   onClose: () => void;
   onSuccess: (token: string) => void;
@@ -13,7 +12,6 @@ interface AdminLoginModalProps {
 
 export function AdminLoginModal({
   open,
-  configured,
   lang,
   onClose,
   onSuccess,
@@ -45,8 +43,7 @@ export function AdminLoginModal({
     setError(null);
     setLoading(true);
     try {
-      const endpoint = configured ? '/api/admin/login' : '/api/admin/claim';
-      const res = await fetch(endpoint, {
+      const res = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: username.trim(), password }),
@@ -81,7 +78,7 @@ export function AdminLoginModal({
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
             <h2 className="font-display text-lg font-bold">
-              {configured ? t.adminLoginTitle : t.adminClaimTitle}
+              {t.adminLoginTitle}
             </h2>
           </div>
           <button
@@ -95,12 +92,6 @@ export function AdminLoginModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {!configured && (
-            <p className="text-xs leading-relaxed text-stone-600 dark:text-zinc-400 bg-stone-100 dark:bg-zinc-950/70 p-3 rounded-lg border border-stone-200 dark:border-zinc-800">
-              {t.adminClaimHint}
-            </p>
-          )}
-
           <div>
             <label htmlFor="admin-username" className="block text-sm font-medium mb-1.5">
               {t.usernameLabel}
@@ -142,11 +133,7 @@ export function AdminLoginModal({
             disabled={loading}
             className="w-full h-11 rounded-lg text-sm font-semibold bg-stone-900 text-white hover:bg-stone-800 dark:bg-amber-500 dark:text-zinc-950 dark:hover:bg-amber-400 disabled:opacity-60 transition-colors cursor-pointer"
           >
-            {loading
-              ? t.signingIn
-              : configured
-              ? t.loginSubmit
-              : t.claimSubmit}
+            {loading ? t.signingIn : t.loginSubmit}
           </button>
         </form>
       </div>
