@@ -2,8 +2,6 @@ import crypto from 'crypto';
 import express, { type Express, type Request, type Response } from 'express';
 import {
   authenticateAdmin,
-  claimInitialAdmin,
-  isAdminConfigured,
   requireAdminAuth,
   verifyAdminToken,
 } from './auth.ts';
@@ -93,29 +91,6 @@ export function createApp(): Express {
     res.json({ ok: true });
   });
 
-  app.get('/api/admin/status', async (_req: Request, res: Response) => {
-    try {
-      const configured = await isAdminConfigured();
-      res.json({ configured });
-    } catch {
-      res.status(500).json({ error: 'Failed to check admin status.' });
-    }
-  });
-
-  app.post('/api/admin/claim', async (req: Request, res: Response) => {
-    const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
-    if (typeof username !== 'string' || typeof password !== 'string') {
-      res.status(400).json({ error: 'Username and password must be strings.' });
-      return;
-    }
-    const result = await claimInitialAdmin(username, password);
-    if (!result.ok) {
-      res.status(result.status).json({ error: result.error });
-      return;
-    }
-    res.json({ token: result.token, username: username.trim() });
-  });
-
   app.post('/api/admin/login', async (req: Request, res: Response) => {
     const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
     if (typeof username !== 'string' || typeof password !== 'string') {
@@ -130,14 +105,14 @@ export function createApp(): Express {
     res.json({ token: result.token, username: username.trim() });
   });
 
-  app.get('/api/admin/verify', (req: Request, res: Response) => {
+  app.get('/api/admin/verify', async (req: Request, res: Response) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       res.json({ authenticated: false });
       return;
     }
     const token = authHeader.slice('Bearer '.length).trim();
-    const verified = verifyAdminToken(token);
+    const verified = await verifyAdminToken(token);
     res.json({ authenticated: verified.valid, username: verified.username ?? null });
   });
 
