@@ -1,19 +1,31 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { claimAdminRecord, getAdminRecord } from './storage.ts';
+import { getOrCreateSessionSecret } from './storage.ts';
 
 const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
-function getSigningSecret(): string {
-  const envSecret = process.env.SESSION_SECRET?.trim();
-  return envSecret && envSecret.length >= 16 ? envSecret : FALLBACK_SESSION_SECRET;
-}
+// Fixed single Admin credentials (can still be overridden via ADMIN_USERNAME / ADMIN_PASSWORD env vars)
+const FIXED_ADMIN_USERNAME = 'Hatem';
+const FIXED_ADMIN_PASSWORD_HASH =
+  'scrypt:9eb9f92fb069aa831de70249ac1ebd78:b15bea229f5111ab7aa10712bed8a51148769e17b6bebb88174e9c7bb0dcc0075d2ec48f15a4bfa5d2d631f3946529ad43bcb639812d7d2e3d712f586367c0f5';
 
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `scrypt:${salt}:${derived}`;
+let cachedSigningSecret: string | null = null;
+
+async function getSigningSecret(): Promise<string> {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  if (cachedSigningSecret) {
+    return cachedSigningSecret;
+  }
+  try {
+    cachedSigningSecret = await getOrCreateSessionSecret();
+    return cachedSigningSecret;
+  } catch {
+    return FALLBACK_SESSION_SECRET;
+  }
 }
 
 export function verifyPasswordHash(password: string, storedHash: string): boolean {
@@ -34,7 +46,6 @@ function safeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf-8');
   const bufB = Buffer.from(b, 'utf-8');
   if (bufA.length !== bufB.length) {
-    // Perform dummy comparison to keep timing constant
     crypto.timingSafeEqual(bufA, bufA);
     return false;
   }
@@ -50,40 +61,10 @@ export function getEnvAdminCredentials(): { username: string; password: string }
   return null;
 }
 
-export async function isAdminConfigured(): Promise<boolean> {
-  if (getEnvAdminCredentials()) {
-    return true;
-  }
-  const record = await getAdminRecord();
-  return Boolean(record);
-}
-
-export async function claimInitialAdmin(username: string, password: string): Promise<{ ok: true; token: string } | { ok: false; error: string; status: number }> {
-  if (getEnvAdminCredentials()) {
-    return { ok: false, error: 'Admin credentials are already configured via environment variables.', status: 409 };
-  }
-  const cleanUsername = username.trim();
-  if (!cleanUsername || cleanUsername.length > 64) {
-    return { ok: false, error: 'Invalid username.', status: 400 };
-  }
-  if (!password || password.length < 3 || password.length > 128) {
-    return { ok: false, error: 'Password must be between 3 and 128 characters.', status: 400 };
-  }
-
-  const claimed = await claimAdminRecord({
-    username: cleanUsername,
-    passwordHash: hashPassword(password),
-    claimedAt: new Date().toISOString(),
-  });
-
-  if (!claimed) {
-    return { ok: false, error: 'Admin account has already been claimed.', status: 409 };
-  }
-
-  return { ok: true, token: issueAdminToken(cleanUsername) };
-}
-
-export async function authenticateAdmin(username: string, password: string): Promise<{ ok: true; token: string } | { ok: false; error: string; status: number }> {
+export async function authenticateAdmin(
+  username: string,
+  password: string
+): Promise<{ ok: true; token: string } | { ok: false; error: string; status: number }> {
   const cleanUsername = username.trim();
   if (!cleanUsername || !password) {
     return { ok: false, error: 'Username and password are required.', status: 400 };
@@ -96,24 +77,20 @@ export async function authenticateAdmin(username: string, password: string): Pro
     if (!userMatch || !passMatch) {
       return { ok: false, error: 'Invalid credentials.', status: 401 };
     }
-    return { ok: true, token: issueAdminToken(cleanUsername) };
+    return { ok: true, token: await issueAdminToken(cleanUsername) };
   }
 
-  const record = await getAdminRecord();
-  if (!record) {
-    return { ok: false, error: 'Admin account is not initialized yet.', status: 409 };
-  }
-
-  const userMatch = safeStringEqual(cleanUsername, record.username);
-  const passMatch = verifyPasswordHash(password, record.passwordHash);
+  const userMatch = safeStringEqual(cleanUsername, FIXED_ADMIN_USERNAME);
+  const passMatch = verifyPasswordHash(password, FIXED_ADMIN_PASSWORD_HASH);
   if (!userMatch || !passMatch) {
     return { ok: false, error: 'Invalid credentials.', status: 401 };
   }
 
-  return { ok: true, token: issueAdminToken(cleanUsername) };
+  return { ok: true, token: await issueAdminToken(cleanUsername) };
 }
 
-export function issueAdminToken(username: string): string {
+export async function issueAdminToken(username: string): Promise<string> {
+  const secret = await getSigningSecret();
   const payload = {
     sub: username,
     role: 'admin',
@@ -122,20 +99,21 @@ export function issueAdminToken(username: string): string {
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
   const signature = crypto
-    .createHmac('sha256', getSigningSecret())
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
 }
 
-export function verifyAdminToken(token: string): { valid: boolean; username?: string } {
+export async function verifyAdminToken(token: string): Promise<{ valid: boolean; username?: string }> {
   const parts = token.split('.');
   if (parts.length !== 2) {
     return { valid: false };
   }
   const [encodedPayload, providedSignature] = parts;
+  const secret = await getSigningSecret();
   const expectedSignature = crypto
-    .createHmac('sha256', getSigningSecret())
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
 
@@ -158,14 +136,14 @@ export function verifyAdminToken(token: string): { valid: boolean; username?: st
   }
 }
 
-export function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+export async function requireAdminAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Unauthorized: missing Bearer token.' });
     return;
   }
   const token = authHeader.slice('Bearer '.length).trim();
-  const verification = verifyAdminToken(token);
+  const verification = await verifyAdminToken(token);
   if (!verification.valid) {
     res.status(401).json({ error: 'Unauthorized: invalid or expired admin session.' });
     return;
