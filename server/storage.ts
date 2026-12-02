@@ -388,31 +388,25 @@ export async function deleteLeakItem(id: string): Promise<{ deleted: boolean; ve
   });
 }
 
-export async function getAdminRecord(): Promise<AdminRecord | null> {
-  if (useKV()) {
-    const record = await kvGetJson<AdminRecord>(KV_ADMIN_KEY);
-    if (record) return record;
-    const migrated = await migrateLegacyIfNeeded();
-    return migrated.admin;
-  }
-  const adminPath = resolveSafePath('.', 'admin-v2.json');
-  const record = readJsonSafe<AdminRecord>(adminPath);
-  if (record) return record;
-  const migrated = await migrateLegacyIfNeeded();
-  return migrated.admin;
-}
+const KV_SESSION_KEY = 'sokaryt:session-key:v2';
 
-export async function claimAdminRecord(record: AdminRecord): Promise<boolean> {
-  return runSerialized(async () => {
-    const existing = await getAdminRecord();
-    if (existing) {
-      return false;
+export async function getOrCreateSessionSecret(): Promise<string> {
+  if (useKV()) {
+    const existing = await kvGetJson<{ secret?: string }>(KV_SESSION_KEY);
+    if (existing?.secret && existing.secret.length >= 32) {
+      return existing.secret;
     }
-    if (useKV()) {
-      await kvSetJson(KV_ADMIN_KEY, record);
-    } else {
-      atomicWriteJson(resolveSafePath('.', 'admin-v2.json'), record);
-    }
-    return true;
-  });
+    const generated = crypto.randomBytes(32).toString('hex');
+    await kvSetJson(KV_SESSION_KEY, { secret: generated });
+    return generated;
+  }
+
+  const secretPath = resolveSafePath('.', 'session-key.json');
+  const existing = readJsonSafe<{ secret?: string }>(secretPath);
+  if (existing?.secret && existing.secret.length >= 32) {
+    return existing.secret;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  atomicWriteJson(secretPath, { secret: generated });
+  return generated;
 }
